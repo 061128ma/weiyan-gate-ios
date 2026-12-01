@@ -28,8 +28,4 @@
 #define WY_F_WKEY        @"wb352f0cfb3418c2cbbde367418e4269d"
 #define WY_W_VAL         @"41d5e8454046714574a1dac3f2a72756"
 
-// 行为
-// 1 = 观察模式（失败也放行，只写日志）；0 = 强制模式
-#define GATE_MODE_OBSERVE 1
-
 #endif
