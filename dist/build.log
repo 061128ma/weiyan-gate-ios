@@ -1,0 +1,8 @@
+gate/pgate.m:57:5: warning: 'CC_MD5' is deprecated: first deprecated in iOS 13.0 - This function is cryptographically broken and should not be used in security contexts. Clients should migrate to SHA256 (or stronger). [-Wdeprecated-declarations]
+   57 |     CC_MD5(d.bytes, (CC_LONG)d.length, out);
+      |     ^
+/home/runner/sdks/iPhoneOS16.5.sdk/usr/include/CommonCrypto/CommonDigest.h:142:23: note: 'CC_MD5' has been explicitly marked deprecated here
+  142 | extern unsigned char *CC_MD5(const void *data, CC_LONG len, unsigned char *md)
+      |                       ^
+1 warning generated.
+pgate.dylib: Mach-O 64-bit arm64 dynamically linked shared library, flags:<NOUNDEFS|DYLDLINK|TWOLEVEL|NO_REEXPORTED_DYLIBS>
