@@ -6,9 +6,9 @@ gate/pgate.m:57:5: warning: 'CC_MD5' is deprecated: first deprecated in iOS 13.0
       |                       ^
 1 warning generated.
 ld64.lld: error: undefined symbol: CGRectZero
->>> referenced by /tmp/pgate-e88361.o:(symbol -[PGateController viewDidLoad]+0x578)
->>> referenced by /tmp/pgate-e88361.o:(symbol -[PGateController viewDidLoad]+0x574)
+>>> referenced by /tmp/pgate-5fcf63.o:(symbol -[PGateController viewDidLoad]+0x578)
+>>> referenced by /tmp/pgate-5fcf63.o:(symbol -[PGateController viewDidLoad]+0x574)
 
 ld64.lld: error: undefined symbol: OBJC_CLASS_$_CAGradientLayer
->>> referenced by /tmp/pgate-e88361.o:(symbol OBJC_CLASSLIST_REFERENCES_$_.52+0x0)
+>>> referenced by /tmp/pgate-5fcf63.o:(symbol OBJC_CLASSLIST_REFERENCES_$_.52+0x0)
 clang: error: linker command failed with exit code 1 (use -v to see invocation)
