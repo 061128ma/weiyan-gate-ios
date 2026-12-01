@@ -203,7 +203,7 @@ static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSStri
 @property (nonatomic, strong) UILabel *subLabel;
 @property (nonatomic, strong) UITextField *field;
 @property (nonatomic, strong) UIButton *verifyButton;
-@property (nonatomic, strong) UIButton *skipButton;
+@property (nonatomic, strong) UIButton *exitButton;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, assign) BOOL busy;
 @end
@@ -268,6 +268,8 @@ static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSStri
     self.field.delegate = self;
     self.field.attributedPlaceholder = [[NSAttributedString alloc]
         initWithString:@"卡密" attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.35]}];
+    NSString *stored = [[NSUserDefaults standardUserDefaults] stringForKey:kCard];
+    if (stored.length) self.field.text = stored;
     UIView *pad = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 44)];
     self.field.leftView = pad;
     self.field.leftViewMode = UITextFieldViewModeAlways;
@@ -282,16 +284,12 @@ static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSStri
     [self.verifyButton addTarget:self action:@selector(onVerify) forControlEvents:UIControlEventTouchUpInside];
     [self.panel addSubview:self.verifyButton];
 
-    self.skipButton = [UIButton buttonWithType:UIButtonTypeSystem];
-#if GATE_MODE_OBSERVE
-    [self.skipButton setTitle:@"稍后（观察模式）" forState:UIControlStateNormal];
-#else
-    [self.skipButton setTitle:@"退出" forState:UIControlStateNormal];
-#endif
-    [self.skipButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateNormal];
-    self.skipButton.titleLabel.font = [UIFont systemFontOfSize:13];
-    [self.skipButton addTarget:self action:@selector(onSkip) forControlEvents:UIControlEventTouchUpInside];
-    [self.panel addSubview:self.skipButton];
+    self.exitButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.exitButton setTitle:@"退出" forState:UIControlStateNormal];
+    [self.exitButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateNormal];
+    self.exitButton.titleLabel.font = [UIFont systemFontOfSize:13];
+    [self.exitButton addTarget:self action:@selector(onExit) forControlEvents:UIControlEventTouchUpInside];
+    [self.panel addSubview:self.exitButton];
 
     self.statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.statusLabel.font = [UIFont systemFontOfSize:12];
@@ -319,13 +317,18 @@ static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSStri
     self.subLabel.frame = CGRectMake(0, 58, pw, 18);
     self.field.frame = CGRectMake(inner, 96, pw - inner * 2, 44);
     self.verifyButton.frame = CGRectMake(inner, 152, pw - inner * 2, 46);
-    self.skipButton.frame = CGRectMake(0, 206, pw, 18);
+    self.exitButton.frame = CGRectMake(0, 206, pw, 18);
     self.statusLabel.frame = CGRectMake(inner, 232, pw - inner * 2, 34);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self.field becomeFirstResponder];
+    // 每次启动都用已保存的卡密自动验证一次
+    if (self.field.text.length) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ [self onVerify]; });
+    }
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
@@ -333,14 +336,7 @@ static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSStri
     return YES;
 }
 
-- (void)onSkip {
-#if GATE_MODE_OBSERVE
-    pg_log(@"observe mode: skip");
-    [self dismissViewControllerAnimated:YES completion:nil];
-#else
-    exit(0);
-#endif
-}
+- (void)onExit { exit(0); }
 
 - (void)onVerify {
     if (self.busy) return;
@@ -431,11 +427,6 @@ static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSStri
 
 #pragma mark - entry
 
-static BOOL pg_license_valid(void) {
-    long long vip = [[[NSUserDefaults standardUserDefaults] objectForKey:kVip] longLongValue];
-    return vip > (long long)time(NULL);
-}
-
 static UIViewController *pg_top_vc(void) {
     UIWindow *key = nil;
     for (UIWindow *w in [UIApplication sharedApplication].windows) if (w.isKeyWindow) { key = w; break; }
@@ -450,7 +441,7 @@ __attribute__((constructor)) static void pgate_init(void) {
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
                                                       object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
-        if (pg_license_valid()) { pg_log(@"local license ok"); return; }
+        // 每次启动都要求验证：不再走本地有效期短路
         PGateController *vc = [PGateController new];
         vc.modalPresentationStyle = UIModalPresentationFullScreen;
         [pg_top_vc() presentViewController:vc animated:YES completion:nil];
