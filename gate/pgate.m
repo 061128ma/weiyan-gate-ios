@@ -1,4 +1,4 @@
-// 微验 v2 门禁 dylib（Pear 定制）—— 对称管道版
+// 微验 v2 门禁 dylib（Pear 定制）—— 自定义卡密界面 + 对称管道
 // 请求: hex( RC4( b64custom( RC4(plain, K1), ALPHABET ), K3 ) )
 // 响应: RC4( b64custom_decode( RC4(hex_decode(body), K3), ALPHABET ), K1 ) -> JSON
 
@@ -7,9 +7,9 @@
 #import <CommonCrypto/CommonCrypto.h>
 #include <stdio.h>
 #include <stdarg.h>
-#include <time.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "config.h"
 
 static NSString *const kCard = @"pear_card";
@@ -83,7 +83,6 @@ static NSData *rc4(NSData *in, NSString *key) {
     return out;
 }
 
-// custom base64 (alphabet = WY_B64, 64 chars)
 static NSString *b64e(NSData *data) {
     const char *alpha = WY_B64.UTF8String;
     if (strlen(alpha) != 64) return nil;
@@ -168,23 +167,7 @@ static NSData *post_sync(NSString *url, NSString *body) {
     return out;
 }
 
-#pragma mark - gate
-
-@interface PearGate : NSObject
-+ (instancetype)shared;
-- (void)appLaunched:(NSNotification *)note;
-@end
-
-@implementation PearGate
-
-+ (instancetype)shared {
-    static PearGate *g;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ g = [PearGate new]; });
-    return g;
-}
-
-- (NSString *)deviceID {
+static NSString *pg_device_id(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSString *d = [ud stringForKey:kDev];
     if (!d.length) {
@@ -195,48 +178,7 @@ static NSData *post_sync(NSString *url, NSString *body) {
     return d;
 }
 
-- (BOOL)licenseValid {
-    long long vip = [[[NSUserDefaults standardUserDefaults] objectForKey:kVip] longLongValue];
-    return vip > (long long)time(NULL);
-}
-
-- (UIViewController *)topVC {
-    UIWindow *key = nil;
-    for (UIWindow *w in [UIApplication sharedApplication].windows) if (w.isKeyWindow) { key = w; break; }
-    if (!key) key = [UIApplication sharedApplication].windows.firstObject;
-    UIViewController *vc = key.rootViewController;
-    while (vc.presentedViewController) vc = vc.presentedViewController;
-    return vc;
-}
-
-- (void)appLaunched:(NSNotification *)note {
-    if ([self licenseValid]) { pg_log(@"local license ok"); return; }
-    dispatch_async(dispatch_get_main_queue(), ^{ [self prompt]; });
-}
-
-- (void)prompt {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Pear 授权" message:@"请输入卡密"
-                                                        preferredStyle:UIAlertControllerStyleAlert];
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"卡密";
-        tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        tf.autocorrectionType = UITextAutocorrectionTypeNo;
-    }];
-    __weak typeof(self) weakSelf = self;
-    [ac addAction:[UIAlertAction actionWithTitle:@"验证并进入" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        NSString *card = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (!card.length) { [weakSelf prompt]; return; }
-        [weakSelf verify:card];
-    }]];
-#if GATE_MODE_OBSERVE
-    [ac addAction:[UIAlertAction actionWithTitle:@"跳过（观察模式）" style:UIAlertActionStyleCancel handler:nil]];
-#else
-    [ac addAction:[UIAlertAction actionWithTitle:@"退出" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { exit(0); }]];
-#endif
-    [[self topVC] presentViewController:ac animated:YES completion:nil];
-}
-
-- (NSDictionary *)loginWithCard:(NSString *)card device:(NSString *)dev timestamp:(long long)t value:(NSString *)value {
+static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSString *value) {
     NSString *sign = md5hex([NSString stringWithFormat:@"kami=%@&markcode=%@&t=%lld&%@", card, dev, t, WY_APPKEY]);
     NSString *plain = [NSString stringWithFormat:@"id=%@&kami=%@&markcode=%@&t=%lld&sign=%@&value=%@",
                        WY_LOGIN_ID, card, dev, t, sign, value];
@@ -250,102 +192,267 @@ static NSData *post_sync(NSString *url, NSString *body) {
     return [obj isKindOfClass:[NSDictionary class]] ? obj : nil;
 }
 
-- (void)verify:(NSString *)card {
-    NSString *dev = [self deviceID];
+#pragma mark - gate UI
+
+@interface PGateController : UIViewController <UITextFieldDelegate>
+@property (nonatomic, strong) UIImageView *bgView;
+@property (nonatomic, strong) UIVisualEffectView *blurView;
+@property (nonatomic, strong) CAGradientLayer *shade;
+@property (nonatomic, strong) UIView *panel;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *subLabel;
+@property (nonatomic, strong) UITextField *field;
+@property (nonatomic, strong) UIButton *verifyButton;
+@property (nonatomic, strong) UIButton *skipButton;
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, assign) BOOL busy;
+@end
+
+@implementation PGateController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor blackColor];
+
+    self.bgView = [[UIImageView alloc] initWithFrame:self.view.bounds];
+    self.bgView.contentMode = UIViewContentModeScaleAspectFill;
+    self.bgView.clipsToBounds = YES;
+    NSString *path = [[[NSBundle mainBundle] bundlePath]
+                      stringByAppendingPathComponent:@"Frameworks/pgate_bg.jpg"];
+    UIImage *img = [UIImage imageWithContentsOfFile:path];
+    if (img) self.bgView.image = img;
+    [self.view addSubview:self.bgView];
+
+    self.blurView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+    self.blurView.alpha = 0.55;
+    [self.view addSubview:self.blurView];
+
+    self.shade = [CAGradientLayer layer];
+    self.shade.colors = @[(id)[UIColor colorWithWhite:0 alpha:0.25].CGColor,
+                          (id)[UIColor colorWithWhite:0 alpha:0.72].CGColor];
+    [self.view.layer addSublayer:self.shade];
+
+    self.panel = [[UIView alloc] initWithFrame:CGRectZero];
+    self.panel.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.72];
+    self.panel.layer.cornerRadius = 18;
+    self.panel.layer.borderWidth = 0.5;
+    self.panel.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+    [self.view addSubview:self.panel];
+
+    self.titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.titleLabel.text = @"Pear 授权";
+    self.titleLabel.font = [UIFont boldSystemFontOfSize:24];
+    self.titleLabel.textColor = [UIColor whiteColor];
+    self.titleLabel.textAlignment = NSTextAlignmentCenter;
+    [self.panel addSubview:self.titleLabel];
+
+    self.subLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.subLabel.text = @"请输入卡密后验证";
+    self.subLabel.font = [UIFont systemFontOfSize:13];
+    self.subLabel.textColor = [UIColor colorWithWhite:1 alpha:0.62];
+    self.subLabel.textAlignment = NSTextAlignmentCenter;
+    [self.panel addSubview:self.subLabel];
+
+    self.field = [[UITextField alloc] initWithFrame:CGRectZero];
+    self.field.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+    self.field.layer.cornerRadius = 10;
+    self.field.layer.borderWidth = 0.5;
+    self.field.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.16].CGColor;
+    self.field.textColor = [UIColor whiteColor];
+    self.field.tintColor = [UIColor colorWithRed:0.16 green:0.72 blue:0.52 alpha:1];
+    self.field.font = [UIFont systemFontOfSize:16];
+    self.field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.field.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.field.keyboardType = UIKeyboardTypeASCIICapable;
+    self.field.returnKeyType = UIReturnKeyGo;
+    self.field.delegate = self;
+    self.field.attributedPlaceholder = [[NSAttributedString alloc]
+        initWithString:@"卡密" attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.35]}];
+    UIView *pad = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 44)];
+    self.field.leftView = pad;
+    self.field.leftViewMode = UITextFieldViewModeAlways;
+    [self.panel addSubview:self.field];
+
+    self.verifyButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.verifyButton setTitle:@"验证并进入" forState:UIControlStateNormal];
+    [self.verifyButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.verifyButton.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    self.verifyButton.backgroundColor = [UIColor colorWithRed:0.16 green:0.72 blue:0.52 alpha:1];
+    self.verifyButton.layer.cornerRadius = 10;
+    [self.verifyButton addTarget:self action:@selector(onVerify) forControlEvents:UIControlEventTouchUpInside];
+    [self.panel addSubview:self.verifyButton];
+
+    self.skipButton = [UIButton buttonWithType:UIButtonTypeSystem];
+#if GATE_MODE_OBSERVE
+    [self.skipButton setTitle:@"稍后（观察模式）" forState:UIControlStateNormal];
+#else
+    [self.skipButton setTitle:@"退出" forState:UIControlStateNormal];
+#endif
+    [self.skipButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateNormal];
+    self.skipButton.titleLabel.font = [UIFont systemFontOfSize:13];
+    [self.skipButton addTarget:self action:@selector(onSkip) forControlEvents:UIControlEventTouchUpInside];
+    [self.panel addSubview:self.skipButton];
+
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.statusLabel.font = [UIFont systemFontOfSize:12];
+    self.statusLabel.textColor = [UIColor colorWithRed:1 green:0.45 blue:0.42 alpha:1];
+    self.statusLabel.textAlignment = NSTextAlignmentCenter;
+    self.statusLabel.numberOfLines = 2;
+    [self.panel addSubview:self.statusLabel];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect b = self.view.bounds;
+    self.bgView.frame = b;
+    self.blurView.frame = b;
+    self.shade.frame = b;
+
+    CGFloat pw = MIN(340, b.size.width - 40);
+    CGFloat ph = 292;
+    CGFloat px = (b.size.width - pw) / 2;
+    CGFloat py = (b.size.height - ph) / 2 - 30;
+    self.panel.frame = CGRectMake(px, py, pw, ph);
+
+    CGFloat inner = 24;
+    self.titleLabel.frame = CGRectMake(0, 24, pw, 30);
+    self.subLabel.frame = CGRectMake(0, 58, pw, 18);
+    self.field.frame = CGRectMake(inner, 96, pw - inner * 2, 44);
+    self.verifyButton.frame = CGRectMake(inner, 152, pw - inner * 2, 46);
+    self.skipButton.frame = CGRectMake(0, 206, pw, 18);
+    self.statusLabel.frame = CGRectMake(inner, 232, pw - inner * 2, 34);
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self.field becomeFirstResponder];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    [self onVerify];
+    return YES;
+}
+
+- (void)onSkip {
+#if GATE_MODE_OBSERVE
+    pg_log(@"observe mode: skip");
+    [self dismissViewControllerAnimated:YES completion:nil];
+#else
+    exit(0);
+#endif
+}
+
+- (void)onVerify {
+    if (self.busy) return;
+    NSString *card = [self.field.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!card.length) {
+        self.statusLabel.text = @"请输入卡密";
+        return;
+    }
+    self.busy = YES;
+    [self.field resignFirstResponder];
+    self.verifyButton.enabled = NO;
+    self.verifyButton.alpha = 0.6;
+    self.statusLabel.textColor = [UIColor colorWithWhite:1 alpha:0.6];
+    self.statusLabel.text = @"正在验证…";
+
+    __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         long long t = (long long)time(NULL);
         NSString *value = [NSString stringWithFormat:@"%lld%06u", t, arc4random_uniform(900000) + 100000];
-        NSDictionary *obj = [self loginWithCard:card device:dev timestamp:t value:value];
-        if (!obj) { dispatch_async(dispatch_get_main_queue(), ^{ [self failed:@"网络或解析失败，请重试"]; }); return; }
-
-        int code = [obj[WY_F_CODE] intValue];
-        if (code == 105) {  // 系统时间出错 -> 用服务端时间重试一次
+        NSString *dev = pg_device_id();
+        NSDictionary *obj = pg_login(card, dev, t, value);
+        if (obj && [obj[WY_F_CODE] intValue] == 105) {
             long long srv = [obj[WY_F_TIME] longLongValue];
             if (srv > 0) {
                 t = srv + 1;
                 value = [NSString stringWithFormat:@"%lld%06u", t, arc4random_uniform(900000) + 100000];
-                obj = [self loginWithCard:card device:dev timestamp:t value:value];
-                if (!obj) { dispatch_async(dispatch_get_main_queue(), ^{ [self failed:@"网络或解析失败，请重试"]; }); return; }
-                code = [obj[WY_F_CODE] intValue];
+                obj = pg_login(card, dev, t, value);
             }
         }
-
-        if (code != WY_LOGIN_CODE) {
-            NSString *msg = [obj[WY_F_MSG] isKindOfClass:[NSString class]] ? obj[WY_F_MSG] : @"卡密无效或已过期";
-            dispatch_async(dispatch_get_main_queue(), ^{ [self failed:msg]; });
-            return;
-        }
-        NSDictionary *msg = [obj[WY_F_MSG] isKindOfClass:[NSDictionary class]] ? obj[WY_F_MSG] : nil;
-        if (!msg) { dispatch_async(dispatch_get_main_queue(), ^{ [self failed:@"响应格式异常"]; }); return; }
-        if (![msg[WY_F_WKEY] isEqual:WY_W_VAL]) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [self failed:@"响应校验失败"]; });
-            return;
-        }
-        long long srvTime = [obj[WY_F_TIME] longLongValue];
-        if (llabs(srvTime - t) > 30) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [self failed:@"设备时间不准，请校准后重试"]; });
-            return;
-        }
-        NSString *sign = md5hex([NSString stringWithFormat:@"kami=%@&markcode=%@&t=%lld&%@", card, dev, t, WY_APPKEY]);
-        NSString *c1 = md5hex([NSString stringWithFormat:@"%d%@%@", code, sign, value]);
-        NSString *c2 = md5hex([NSString stringWithFormat:@"%d%@%lld", [msg[WY_F_C7] intValue], WY_APPKEY, srvTime]);
-        NSString *c3 = md5hex([NSString stringWithFormat:@"%lld%@%lld", srvTime, sign, t]);
-        if (![msg[@"5pab0v"] isEqual:c1] || ![msg[@"ciwekj"] isEqual:c2] || ![msg[@"itarkr"] isEqual:c3]) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [self failed:@"响应校验失败"]; });
-            return;
-        }
-
-        long long vip = 0;
-        if ([msg[WY_F_MODE] isEqual:@"single"]) {
-            vip = (long long)time(NULL) + 3600;  // 次数卡：本地给 1 小时窗口，实际以服务端为准
-        } else {
-            id v = msg[WY_F_VIP];
-            vip = [v respondsToSelector:@selector(longLongValue)] ? [v longLongValue] : 0;
-        }
-        if (vip <= (long long)time(NULL)) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [self failed:@"卡密已过期"]; });
-            return;
-        }
-        [[NSUserDefaults standardUserDefaults] setObject:card forKey:kCard];
-        [[NSUserDefaults standardUserDefaults] setObject:@(vip) forKey:kVip];
-        [[NSUserDefaults standardUserDefaults] synchronize];
-        pg_log(@"activated vip=%lld", vip);
         dispatch_async(dispatch_get_main_queue(), ^{
-            UIAlertController *ok = [UIAlertController alertControllerWithTitle:@"验证成功"
-                                                                        message:[NSString stringWithFormat:@"到期时间：%@", [self dateString:vip]]
-                                                                 preferredStyle:UIAlertControllerStyleAlert];
-            [ok addAction:[UIAlertAction actionWithTitle:@"进入" style:UIAlertActionStyleDefault handler:nil]];
-            [[self topVC] presentViewController:ok animated:YES completion:nil];
+            [weakSelf handleResult:obj card:card dev:dev t:t value:value];
         });
     });
 }
 
-- (NSString *)dateString:(long long)vip {
-    NSDateFormatter *f = [NSDateFormatter new];
-    f.dateFormat = @"yyyy-MM-dd HH:mm";
-    return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)vip]];
-}
+- (void)handleResult:(NSDictionary *)obj card:(NSString *)card dev:(NSString *)dev
+           t:(long long)t value:(NSString *)value {
+    self.busy = NO;
+    self.verifyButton.enabled = YES;
+    self.verifyButton.alpha = 1;
+    self.statusLabel.textColor = [UIColor colorWithRed:1 green:0.45 blue:0.42 alpha:1];
 
-- (void)failed:(NSString *)msg {
-    pg_log(@"verify failed: %@", msg);
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"验证失败" message:msg
-                                                        preferredStyle:UIAlertControllerStyleAlert];
-    __weak typeof(self) weakSelf = self;
-    [ac addAction:[UIAlertAction actionWithTitle:@"重试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [weakSelf prompt];
-    }]];
-#if !GATE_MODE_OBSERVE
-    [ac addAction:[UIAlertAction actionWithTitle:@"退出" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { exit(0); }]];
-#endif
-    [[self topVC] presentViewController:ac animated:YES completion:nil];
+    if (!obj) { self.statusLabel.text = @"网络或解析失败，请重试"; return; }
+    int code = [obj[WY_F_CODE] intValue];
+    if (code != WY_LOGIN_CODE) {
+        id m = obj[WY_F_MSG];
+        self.statusLabel.text = [m isKindOfClass:[NSString class]] ? m : @"卡密无效或已过期";
+        return;
+    }
+    NSDictionary *msg = [obj[WY_F_MSG] isKindOfClass:[NSDictionary class]] ? obj[WY_F_MSG] : nil;
+    if (!msg || ![msg[WY_F_WKEY] isEqual:WY_W_VAL]) {
+        self.statusLabel.text = @"响应校验失败";
+        return;
+    }
+    long long srvTime = [obj[WY_F_TIME] longLongValue];
+    if (llabs(srvTime - t) > 30) { self.statusLabel.text = @"设备时间不准，请校准后重试"; return; }
+    NSString *sign = md5hex([NSString stringWithFormat:@"kami=%@&markcode=%@&t=%lld&%@", card, dev, t, WY_APPKEY]);
+    NSString *c1 = md5hex([NSString stringWithFormat:@"%d%@%@", code, sign, value]);
+    NSString *c2 = md5hex([NSString stringWithFormat:@"%d%@%lld", [msg[WY_F_C7] intValue], WY_APPKEY, srvTime]);
+    NSString *c3 = md5hex([NSString stringWithFormat:@"%lld%@%lld", srvTime, sign, t]);
+    if (![msg[@"5pab0v"] isEqual:c1] || ![msg[@"ciwekj"] isEqual:c2] || ![msg[@"itarkr"] isEqual:c3]) {
+        self.statusLabel.text = @"响应校验失败";
+        return;
+    }
+    long long vip = 0;
+    if ([msg[WY_F_MODE] isEqual:@"single"]) {
+        vip = (long long)time(NULL) + 3600;
+    } else {
+        id v = msg[WY_F_VIP];
+        vip = [v respondsToSelector:@selector(longLongValue)] ? [v longLongValue] : 0;
+    }
+    if (vip <= (long long)time(NULL)) { self.statusLabel.text = @"卡密已过期"; return; }
+
+    [[NSUserDefaults standardUserDefaults] setObject:card forKey:kCard];
+    [[NSUserDefaults standardUserDefaults] setObject:@(vip) forKey:kVip];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    pg_log(@"activated vip=%lld", vip);
+
+    self.statusLabel.textColor = [UIColor colorWithRed:0.3 green:0.9 blue:0.6 alpha:1];
+    self.statusLabel.text = @"验证成功，正在进入…";
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [self dismissViewControllerAnimated:YES completion:nil];
+    });
 }
 
 @end
 
+#pragma mark - entry
+
+static BOOL pg_license_valid(void) {
+    long long vip = [[[NSUserDefaults standardUserDefaults] objectForKey:kVip] longLongValue];
+    return vip > (long long)time(NULL);
+}
+
+static UIViewController *pg_top_vc(void) {
+    UIWindow *key = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) if (w.isKeyWindow) { key = w; break; }
+    if (!key) key = [UIApplication sharedApplication].windows.firstObject;
+    UIViewController *vc = key.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    return vc;
+}
+
 __attribute__((constructor)) static void pgate_init(void) {
     pg_log(@"pgate loaded");
-    [[NSNotificationCenter defaultCenter] addObserver:[PearGate shared]
-                                             selector:@selector(appLaunched:)
-                                                 name:UIApplicationDidFinishLaunchingNotification
-                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
+                                                      object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) {
+        if (pg_license_valid()) { pg_log(@"local license ok"); return; }
+        PGateController *vc = [PGateController new];
+        vc.modalPresentationStyle = UIModalPresentationFullScreen;
+        [pg_top_vc() presentViewController:vc animated:YES completion:nil];
+    }];
 }
