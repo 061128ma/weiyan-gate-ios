@@ -19,8 +19,6 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang lld xz-utils curl file
-          echo "--- lld ---"; ls -l /usr/bin/*lld* || true
-          clang --version | head -2
           URL=$(curl -s https://api.github.com/repos/theos/sdks/releases/latest \
                 | grep -o 'https://[^"]*iPhoneOS16\.5\.sdk\.tar\.xz' | head -1)
           echo "SDK URL: $URL"
@@ -30,26 +28,31 @@ jobs:
           ls "$HOME/sdks"
 
       - name: Build pgate.dylib
-        continue-on-error: true
         run: |
           set -o pipefail
           SDK=$(ls -d "$HOME"/sdks/*.sdk | head -1)
           echo "SDK=$SDK"
+          rm -f pgate.dylib
           clang --target=arm64-apple-ios13.0 \
             -isysroot "$SDK" \
             -fobjc-arc -fblocks -O2 \
-            -framework Foundation -framework UIKit -framework Security \
+            -framework Foundation \
+            -framework UIKit \
+            -framework Security \
+            -framework CoreGraphics \
+            -framework QuartzCore \
             -dynamiclib \
             -install_name @executable_path/Frameworks/pgate.dylib \
             gate/pgate.m -o pgate.dylib \
             -fuse-ld=lld 2>&1 | tee build.log
-          ls -l pgate.dylib 2>/dev/null || true
-          file pgate.dylib 2>/dev/null | tee -a build.log || true
+          test -f pgate.dylib
+          file pgate.dylib | tee -a build.log
 
       - name: Publish build output
         if: always()
         run: |
           mkdir -p dist
+          rm -f dist/pgate.dylib
           [ -f pgate.dylib ] && cp pgate.dylib dist/ || true
           [ -f build.log ] && cp build.log dist/ || true
           ls -l dist
