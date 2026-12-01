@@ -196,6 +196,8 @@ static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSStri
 
 @interface PGateController : UIViewController <UITextFieldDelegate>
 @property (nonatomic, strong) UIImageView *bgView;
+@property (nonatomic, strong) UIImage *imgPortrait;
+@property (nonatomic, strong) UIImage *imgLandscape;
 @property (nonatomic, strong) UIVisualEffectView *blurView;
 @property (nonatomic, strong) CAGradientLayer *shade;
 @property (nonatomic, strong) UIView *panel;
@@ -217,10 +219,11 @@ static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSStri
     self.bgView = [[UIImageView alloc] initWithFrame:self.view.bounds];
     self.bgView.contentMode = UIViewContentModeScaleAspectFill;
     self.bgView.clipsToBounds = YES;
-    NSString *path = [[[NSBundle mainBundle] bundlePath]
-                      stringByAppendingPathComponent:@"Frameworks/pgate_bg.jpg"];
-    UIImage *img = [UIImage imageWithContentsOfFile:path];
-    if (img) self.bgView.image = img;
+    NSString *base = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Frameworks"];
+    self.imgPortrait = [UIImage imageWithContentsOfFile:[base stringByAppendingPathComponent:@"pgate_bg.jpg"]];
+    self.imgLandscape = [UIImage imageWithContentsOfFile:[base stringByAppendingPathComponent:@"pgate_bg_land.jpg"]];
+    if (!self.imgLandscape) self.imgLandscape = self.imgPortrait;
+    self.bgView.image = self.imgPortrait;
     [self.view addSubview:self.bgView];
 
     self.blurView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
@@ -302,6 +305,7 @@ static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSStri
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect b = self.view.bounds;
+    self.bgView.image = (b.size.width > b.size.height) ? self.imgLandscape : self.imgPortrait;
     self.bgView.frame = b;
     self.blurView.frame = b;
     self.shade.frame = b;
@@ -417,23 +421,35 @@ static NSDictionary *pg_login(NSString *card, NSString *dev, long long t, NSStri
 
     self.statusLabel.textColor = [UIColor colorWithRed:0.3 green:0.9 blue:0.6 alpha:1];
     self.statusLabel.text = @"验证成功，正在进入…";
+    extern void pg_close_gate(void);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        [self dismissViewControllerAnimated:YES completion:nil];
-    });
+                   dispatch_get_main_queue(), ^{ pg_close_gate(); });
 }
 
 @end
 
 #pragma mark - entry
 
-static UIViewController *pg_top_vc(void) {
-    UIWindow *key = nil;
-    for (UIWindow *w in [UIApplication sharedApplication].windows) if (w.isKeyWindow) { key = w; break; }
-    if (!key) key = [UIApplication sharedApplication].windows.firstObject;
-    UIViewController *vc = key.rootViewController;
-    while (vc.presentedViewController) vc = vc.presentedViewController;
-    return vc;
+static UIWindow *gGateWindow = nil;
+static UIWindow *gPrevKeyWindow = nil;
+
+void pg_close_gate(void) {
+    if (!gGateWindow) return;
+    gGateWindow.hidden = YES;
+    gGateWindow = nil;
+    if (gPrevKeyWindow) { [gPrevKeyWindow makeKeyWindow]; gPrevKeyWindow = nil; }
+}
+
+static void pg_show_gate(void) {
+    if (gGateWindow) return;
+    UIWindow *w = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    w.windowLevel = UIWindowLevelAlert + 1;
+    w.backgroundColor = [UIColor blackColor];
+    PGateController *vc = [PGateController new];
+    w.rootViewController = vc;
+    gGateWindow = w;
+    gPrevKeyWindow = [UIApplication sharedApplication].keyWindow;
+    [w makeKeyAndVisible];
 }
 
 __attribute__((constructor)) static void pgate_init(void) {
@@ -441,9 +457,7 @@ __attribute__((constructor)) static void pgate_init(void) {
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
                                                       object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
-        // 每次启动都要求验证：不再走本地有效期短路
-        PGateController *vc = [PGateController new];
-        vc.modalPresentationStyle = UIModalPresentationFullScreen;
-        [pg_top_vc() presentViewController:vc animated:YES completion:nil];
+        // 每次启动都要求验证：独立窗口直接盖住 App
+        pg_show_gate();
     }];
 }
