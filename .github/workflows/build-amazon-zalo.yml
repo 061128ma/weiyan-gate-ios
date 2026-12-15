@@ -54,7 +54,7 @@ jobs:
             -arch arm64 \
             -dynamiclib \
             -fobjc-arc \
-            -miphoneos-version-min=16.0 \
+            -miphoneos-version-min=14.0 \
             -isysroot "$SDK" \
             -framework UIKit \
             -framework Foundation \
@@ -73,7 +73,7 @@ jobs:
             -fobjc-arc \
             -fblocks \
             -O2 \
-            -miphoneos-version-min=16.0 \
+            -miphoneos-version-min=14.0 \
             -isysroot "$SDK" \
             -I work/amazon-pro/cardgate-src \
             -I work/amazon-pro/cardgate-src/crypto \
