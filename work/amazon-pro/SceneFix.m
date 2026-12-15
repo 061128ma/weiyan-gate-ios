@@ -57,6 +57,9 @@ static void WYAttachGateWindowToScene(void)
         }
         window.windowScene = scene;
     }
+    if (window.rootViewController != controller) {
+        window.rootViewController = controller;
+    }
     window.windowLevel = UIWindowLevelAlert + 1000;
     if (window.hidden || !window.isKeyWindow) {
         window.hidden = NO;
