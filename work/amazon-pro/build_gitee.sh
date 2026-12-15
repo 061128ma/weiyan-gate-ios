@@ -95,6 +95,7 @@ python3 work/amazon-pro/rebrand_to_zalo.py \
     -framework Foundation \
     -framework CoreGraphics \
     -framework QuartzCore \
+    -framework LocalAuthentication \
     work/amazon-pro/cardgate-src/CardGate.m \
     work/amazon-pro/cardgate-src/crypto/wy2.c \
     work/amazon-pro/cardgate-src/crypto/tweetnacl.c \

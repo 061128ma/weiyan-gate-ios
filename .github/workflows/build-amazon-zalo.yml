@@ -81,6 +81,7 @@ jobs:
             -framework Foundation \
             -framework CoreGraphics \
             -framework QuartzCore \
+            -framework LocalAuthentication \
             -install_name @executable_path/Frameworks/CardGate.dylib \
             -o build/CardGate.dylib \
             work/amazon-pro/cardgate-src/CardGate.m \
