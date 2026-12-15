@@ -1,0 +1,117 @@
+name: Build Amazon Pro Zalo CardGate TIPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-amazon-zalo.yml"
+      - "work/amazon-pro/base.tipa"
+      - "work/amazon-pro/rebrand_to_zalo.py"
+      - "work/amazon-pro/SceneFix.m"
+      - "work/amazon-pro/Zalo.entitlements.plist"
+      - "work/amazon-pro/vendor/CardGate.dylib"
+      - "tools/build_ipa.py"
+      - "tools/verify_ipa.py"
+      - "tools/inject_dylib.py"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ldid
+        run: |
+          command -v ldid >/dev/null 2>&1 || brew install ldid
+          ldid -v || true
+
+      - name: Build branded intermediate TIPA
+        run: |
+          set -euo pipefail
+          mkdir -p build dist
+          python3 work/amazon-pro/rebrand_to_zalo.py \
+            --base work/amazon-pro/base.tipa \
+            --output build/amazon-zalo-brand.tipa \
+            --ldid "$(command -v ldid)"
+
+      - name: Compile SceneFix.dylib
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang \
+            -arch arm64 \
+            -dynamiclib \
+            -fobjc-arc \
+            -miphoneos-version-min=16.0 \
+            -isysroot "$SDK" \
+            -framework UIKit \
+            -framework Foundation \
+            -install_name @executable_path/Frameworks/SceneFix.dylib \
+            -o build/SceneFix.dylib \
+            work/amazon-pro/SceneFix.m
+          file build/SceneFix.dylib
+
+      - name: Inject CardGate
+        run: |
+          set -euo pipefail
+          python3 tools/build_ipa.py \
+            --base build/amazon-zalo-brand.tipa \
+            --dylib work/amazon-pro/vendor/CardGate.dylib \
+            --dylib-name CardGate.dylib \
+            --dylib-subdir Frameworks \
+            --install-name @executable_path/Frameworks/CardGate.dylib \
+            --output build/amazon-zalo-cardgate.tipa \
+            --sign-command "$(command -v ldid)" \
+            --sign-mode ldid \
+            --entitlements work/amazon-pro/Zalo.entitlements.plist \
+            --sign-identifier com.vng.zalo
+
+      - name: Inject SceneFix and verify final TIPA
+        run: |
+          set -euo pipefail
+          python3 tools/build_ipa.py \
+            --base build/amazon-zalo-cardgate.tipa \
+            --dylib build/SceneFix.dylib \
+            --dylib-name SceneFix.dylib \
+            --dylib-subdir Frameworks \
+            --install-name @executable_path/Frameworks/SceneFix.dylib \
+            --output dist/AmazonPro-Zalo-CardGate-SceneFix.tipa \
+            --sign-command "$(command -v ldid)" \
+            --sign-mode ldid \
+            --entitlements work/amazon-pro/Zalo.entitlements.plist \
+            --sign-identifier com.vng.zalo
+          python3 tools/verify_ipa.py dist/AmazonPro-Zalo-CardGate-SceneFix.tipa \
+            --dylib-name CardGate.dylib \
+            --dylib-subdir Frameworks \
+            --install-name @executable_path/Frameworks/CardGate.dylib \
+            --marker CGGateVC \
+            --marker wyguard_check_fast \
+            --marker wy2_card
+          python3 tools/verify_ipa.py dist/AmazonPro-Zalo-CardGate-SceneFix.tipa \
+            --dylib-name SceneFix.dylib \
+            --dylib-subdir Frameworks \
+            --install-name @executable_path/Frameworks/SceneFix.dylib \
+            --marker CGate \
+            --marker windowScene \
+            --marker _win
+          ls -lh dist/AmazonPro-Zalo-CardGate-SceneFix.tipa
+
+      - name: Upload TIPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AmazonPro-Zalo-CardGate-SceneFix-TIPA
+          path: dist/AmazonPro-Zalo-CardGate-SceneFix.tipa
+          if-no-files-found: error
+          retention-days: 30
+
