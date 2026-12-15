@@ -33,24 +33,35 @@ static void WYAttachGateWindowToScene(void)
     }
 
     Ivar windowIvar = class_getInstanceVariable(gateClass, "_win");
-    if (!windowIvar) {
+    Ivar controllerIvar = class_getInstanceVariable(gateClass, "_vc");
+    if (!windowIvar || !controllerIvar) {
         return;
     }
     uint8_t *gateBytes = (uint8_t *)(__bridge void *)gate;
+    id controller = (__bridge id)(
+        *(void **)(gateBytes + ivar_getOffset(controllerIvar))
+    );
     UIWindow *window = (__bridge UIWindow *)(
         *(void **)(gateBytes + ivar_getOffset(windowIvar))
     );
-    if (!window || window.windowScene != nil) {
+    // _vc is non-nil while CardGate is showing the login or checking screen.
+    // When CardGate finishes authorization it clears _vc and hides its window.
+    if (!controller || !window) {
         return;
     }
 
-    UIWindowScene *scene = WYForegroundWindowScene();
-    if (!scene) {
-        return;
+    if (window.windowScene == nil) {
+        UIWindowScene *scene = WYForegroundWindowScene();
+        if (!scene) {
+            return;
+        }
+        window.windowScene = scene;
     }
-    window.windowScene = scene;
-    window.hidden = NO;
-    [window makeKeyAndVisible];
+    window.windowLevel = UIWindowLevelAlert + 1000;
+    if (window.hidden || !window.isKeyWindow) {
+        window.hidden = NO;
+        [window makeKeyAndVisible];
+    }
 }
 
 __attribute__((constructor))
