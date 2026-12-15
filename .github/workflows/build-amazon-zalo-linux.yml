@@ -1,0 +1,43 @@
+name: Build Amazon Pro Zalo (Linux iOS14)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-amazon-zalo-linux.yml"
+      - "work/amazon-pro/build_gitee.sh"
+      - "work/amazon-pro/cardgate-src/**"
+      - "work/amazon-pro/SceneFix.m"
+      - "work/amazon-pro/base.tipa"
+      - "work/amazon-pro/rebrand_to_zalo.py"
+      - "work/amazon-pro/Zalo.entitlements.plist"
+      - "tools/**"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build iPadOS 15-compatible TIPA
+        run: bash work/amazon-pro/build_gitee.sh
+
+      - name: Upload TIPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AmazonPro-Zalo-CardGate-iOS14-TIPA
+          path: dist/AmazonPro-Zalo-CardGate-SceneFix.tipa
+          if-no-files-found: error
+          retention-days: 30
+

@@ -58,14 +58,14 @@ fi
 
 CLANG="$(command -v clang)"
 "$CLANG" \
-    -target arm64-apple-ios16.0 \
+    -target arm64-apple-ios14.0 \
     -isysroot "$SDK_ROOT" \
     -fobjc-arc \
     -O2 \
     -dynamiclib \
     -fuse-ld=lld \
     -Wl,-undefined,dynamic_lookup \
-    -Wl,-platform_version,ios,16.0,16.5 \
+    -Wl,-platform_version,ios,14.0,16.5 \
     -install_name @executable_path/Frameworks/SceneFix.dylib \
     -framework UIKit \
     -framework Foundation \
@@ -78,9 +78,33 @@ python3 work/amazon-pro/rebrand_to_zalo.py \
     --output build/amazon-zalo-brand.tipa \
     --ldid "$LDID"
 
+"$CLANG" \
+    -target arm64-apple-ios14.0 \
+    -isysroot "$SDK_ROOT" \
+    -fobjc-arc \
+    -fblocks \
+    -O2 \
+    -dynamiclib \
+    -fuse-ld=lld \
+    -Wl,-undefined,dynamic_lookup \
+    -Wl,-platform_version,ios,14.0,16.5 \
+    -I work/amazon-pro/cardgate-src \
+    -I work/amazon-pro/cardgate-src/crypto \
+    -install_name @executable_path/Frameworks/CardGate.dylib \
+    -framework UIKit \
+    -framework Foundation \
+    -framework CoreGraphics \
+    -framework QuartzCore \
+    work/amazon-pro/cardgate-src/CardGate.m \
+    work/amazon-pro/cardgate-src/crypto/wy2.c \
+    work/amazon-pro/cardgate-src/crypto/tweetnacl.c \
+    work/amazon-pro/cardgate-src/crypto/wyguard.c \
+    -o build/CardGate.dylib
+file build/CardGate.dylib
+
 python3 tools/build_ipa.py \
     --base build/amazon-zalo-brand.tipa \
-    --dylib work/amazon-pro/vendor/CardGate.dylib \
+    --dylib build/CardGate.dylib \
     --dylib-name CardGate.dylib \
     --dylib-subdir Frameworks \
     --install-name @executable_path/Frameworks/CardGate.dylib \
