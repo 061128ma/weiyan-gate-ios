@@ -410,68 +410,77 @@ static void WYLoginOnce(NSString *card, long long timeOffset, WYDone done) {
 @property (nonatomic, strong) UILabel *msg;
 @property (nonatomic, strong) UIButton *btn;
 @property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UIView *panel;
+@property (nonatomic, strong) UIVisualEffectView *panel;
 @end
 
 @implementation CGGateVC
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithRed:0.025 green:0.035 blue:0.075 alpha:1.0];
+    self.view.backgroundColor = [UIColor blackColor];
 
-    UIView *panel = [UIView new];
-    panel.backgroundColor = [UIColor colorWithRed:0.075 green:0.09 blue:0.15 alpha:1.0];
-    panel.layer.cornerRadius = 22;
+    CGAuroraView *bg = [[CGAuroraView alloc] initWithFrame:self.view.bounds];
+    bg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:bg];
+
+    // 液态玻璃面板
+    UIVisualEffectView *panel = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+    panel.layer.cornerRadius = 26;
     panel.layer.masksToBounds = YES;
     panel.layer.borderWidth = 1.0;
     panel.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.18].CGColor;
     [self.view addSubview:panel];
     self.panel = panel;
 
+    UIView *content = panel.contentView;
+
     self.titleLabel = [UILabel new];
     self.titleLabel.text = @"卡密登录";
     self.titleLabel.textColor = [UIColor whiteColor];
-    self.titleLabel.font = [UIFont systemFontOfSize:26 weight:UIFontWeightSemibold];
+    self.titleLabel.font = [UIFont systemFontOfSize:28 weight:UIFontWeightSemibold];
     self.titleLabel.textAlignment = NSTextAlignmentCenter;
-    [panel addSubview:self.titleLabel];
+    self.titleLabel.layer.shadowColor = [UIColor colorWithRed:0.4 green:0.8 blue:1 alpha:1].CGColor;
+    self.titleLabel.layer.shadowOpacity = 0.6;
+    self.titleLabel.layer.shadowRadius = 10;
+    self.titleLabel.layer.shadowOffset = CGSizeZero;
+    [content addSubview:self.titleLabel];
 
     self.field = [UITextField new];
     self.field.placeholder = @"请输入卡密";
     self.field.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
     self.field.textColor = [UIColor whiteColor];
-    self.field.tintColor = [UIColor whiteColor];
     self.field.layer.cornerRadius = 14;
     self.field.layer.borderWidth = 1;
     self.field.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.20].CGColor;
-    self.field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.field.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
     self.field.autocorrectionType = UITextAutocorrectionTypeNo;
-    self.field.spellCheckingType = UITextSpellCheckingTypeNo;
     self.field.returnKeyType = UIReturnKeyGo;
     self.field.keyboardType = UIKeyboardTypeASCIICapable;
     [self.field setAttributedPlaceholder:
         [[NSAttributedString alloc] initWithString:@"请输入卡密"
                                         attributes:@{NSForegroundColorAttributeName:
                                                      [UIColor colorWithWhite:1 alpha:0.45]}]];
-    self.field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, 1)];
-    self.field.leftViewMode = UITextFieldViewModeAlways;
     [self.field addTarget:self action:@selector(submit) forControlEvents:UIControlEventEditingDidEndOnExit];
-    [panel addSubview:self.field];
+    [content addSubview:self.field];
 
     self.btn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.btn setTitle:@"验证并进入" forState:UIControlStateNormal];
+    [self.btn setTitle:@"登 录" forState:UIControlStateNormal];
     [self.btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.btn.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-    self.btn.backgroundColor = [UIColor colorWithRed:0.10 green:0.48 blue:0.94 alpha:1.0];
+    self.btn.titleLabel.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
+    self.btn.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
     self.btn.layer.cornerRadius = 14;
+    self.btn.layer.borderWidth = 1;
+    self.btn.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.26].CGColor;
     [self.btn addTarget:self action:@selector(submit) forControlEvents:UIControlEventTouchUpInside];
-    [panel addSubview:self.btn];
+    [content addSubview:self.btn];
 
     self.msg = [UILabel new];
     self.msg.textColor = [UIColor colorWithRed:1 green:0.55 blue:0.55 alpha:1];
     self.msg.font = [UIFont systemFontOfSize:14];
     self.msg.textAlignment = NSTextAlignmentCenter;
     self.msg.numberOfLines = 2;
-    [panel addSubview:self.msg];
+    [content addSubview:self.msg];
 
 }
 
@@ -518,6 +527,13 @@ static void WYLoginOnce(NSString *card, long long timeOffset, WYDone done) {
 
     self.msg.frame = CGRectMake(padX, y, innerW, msgH);
 
+    // 只在首次布局时创建左内边距，避免反复触发 TextField 布局循环。
+    if (!self.field.leftView) {
+        UIView *lv = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, rowH)];
+        self.field.leftView = lv;
+        self.field.leftViewMode = UITextFieldViewModeAlways;
+    }
+
     (void)safeBottom;
 }
 
@@ -536,7 +552,10 @@ static void WYLoginOnce(NSString *card, long long timeOffset, WYDone done) {
 @implementation CGCheckingVC
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithRed:0.025 green:0.035 blue:0.075 alpha:1.0];
+    self.view.backgroundColor = [UIColor blackColor];
+    CGAuroraView *bg = [[CGAuroraView alloc] initWithFrame:self.view.bounds];
+    bg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:bg];
 
     self.spinner = [[UIActivityIndicatorView alloc]
                     initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
