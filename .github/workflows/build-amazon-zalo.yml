@@ -8,6 +8,7 @@ on:
       - "work/amazon-pro/base.tipa"
       - "work/amazon-pro/rebrand_to_zalo.py"
       - "work/amazon-pro/SceneFix.m"
+      - "work/amazon-pro/cardgate-src/**"
       - "work/amazon-pro/Zalo.entitlements.plist"
       - "work/amazon-pro/vendor/CardGate.dylib"
       - "tools/build_ipa.py"
@@ -62,12 +63,38 @@ jobs:
             work/amazon-pro/SceneFix.m
           file build/SceneFix.dylib
 
-      - name: Inject CardGate
+      - name: Compile fixed CardGate.dylib
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang \
+            -arch arm64 \
+            -dynamiclib \
+            -fobjc-arc \
+            -fblocks \
+            -O2 \
+            -miphoneos-version-min=16.0 \
+            -isysroot "$SDK" \
+            -I work/amazon-pro/cardgate-src \
+            -I work/amazon-pro/cardgate-src/crypto \
+            -framework UIKit \
+            -framework Foundation \
+            -framework CoreGraphics \
+            -framework QuartzCore \
+            -install_name @executable_path/Frameworks/CardGate.dylib \
+            -o build/CardGate.dylib \
+            work/amazon-pro/cardgate-src/CardGate.m \
+            work/amazon-pro/cardgate-src/crypto/wy2.c \
+            work/amazon-pro/cardgate-src/crypto/tweetnacl.c \
+            work/amazon-pro/cardgate-src/crypto/wyguard.c
+          file build/CardGate.dylib
+
+      - name: Inject fixed CardGate
         run: |
           set -euo pipefail
           python3 tools/build_ipa.py \
             --base build/amazon-zalo-brand.tipa \
-            --dylib work/amazon-pro/vendor/CardGate.dylib \
+            --dylib build/CardGate.dylib \
             --dylib-name CardGate.dylib \
             --dylib-subdir Frameworks \
             --install-name @executable_path/Frameworks/CardGate.dylib \
