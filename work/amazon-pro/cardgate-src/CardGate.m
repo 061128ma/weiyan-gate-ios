@@ -6,7 +6,6 @@
 #import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <QuartzCore/QuartzCore.h>
-#import <LocalAuthentication/LocalAuthentication.h>
 #include "crypto/wy2.h"
 
 #pragma mark - ========== 配置（密文，运行时解密）==========
@@ -206,7 +205,6 @@ static void WYLoginOnce(NSString *card, long long timeOffset, WYDone done) {
 - (void)start;
 - (void)show;
 - (void)hide;
-- (void)verifyFaceForCard:(NSString *)card;
 @end
 
 #pragma mark - ========== 背景特效视图 ==========
@@ -766,7 +764,6 @@ static UIWindow *WYCreateGateWindow(void)
     NSString *_card;
     NSTimer *_timer;
     BOOL _checking;
-    LAContext *_faceContext;
 }
 
 + (instancetype)shared {
@@ -978,78 +975,11 @@ static UIWindow *WYCreateGateWindow(void)
         self->_vc.msg.textColor = ok ? [UIColor colorWithRed:0.55 green:1 blue:0.75 alpha:1]
                                      : [UIColor colorWithRed:1 green:0.55 blue:0.55 alpha:1];
         if (ok) {
-            self->_vc.btn.enabled = NO;
-            self->_vc.msg.text = @"卡密验证成功，请验证面容…";
-            self->_vc.msg.textColor = [UIColor colorWithRed:0.55 green:0.8 blue:1 alpha:1];
-            [self verifyFaceForCard:card];
+            self->_card = [card copy];
+            [self hide];
+            [self scheduleRevalidate];
+            [self afterAuthorized];
         }
-    }];
-}
-
-- (NSString *)faceMessageForError:(NSError *)error {
-    if (!error) return @"面容验证失败，请重试";
-    switch ((LAError)error.code) {
-        case LAErrorUserCancel:
-        case LAErrorSystemCancel:
-        case LAErrorAppCancel:
-            return @"已取消面容验证，请重试";
-        case LAErrorBiometryNotAvailable:
-            return @"此设备未启用面容 ID";
-        case LAErrorBiometryNotEnrolled:
-            return @"请先在系统设置中录入面容 ID";
-        case LAErrorBiometryLockout:
-            return @"面容 ID 已锁定，请先解锁设备后重试";
-        case LAErrorPasscodeNotSet:
-            return @"请先在系统设置中设置设备密码";
-        default:
-            return @"面容验证失败，请重试";
-    }
-}
-
-- (void)failFaceVerificationWithMessage:(NSString *)message {
-    if (_vc) {
-        _vc.btn.enabled = YES;
-        _vc.msg.text = message;
-        _vc.msg.textColor = [UIColor colorWithRed:1 green:0.55 blue:0.55 alpha:1];
-    }
-}
-
-- (void)verifyFaceForCard:(NSString *)card {
-    if (_faceContext) return;
-
-    LAContext *context = [LAContext new];
-    context.localizedFallbackTitle = @"";
-    NSError *canError = nil;
-    BOOL canEvaluate = [context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
-                                            error:&canError];
-    if (!canEvaluate) {
-        [self failFaceVerificationWithMessage:[self faceMessageForError:canError]];
-        return;
-    }
-    if (context.biometryType != LABiometryTypeFaceID) {
-        [self failFaceVerificationWithMessage:@"此设备未启用面容 ID，请先在系统设置中录入面容"];
-        return;
-    }
-
-    _faceContext = context;
-    __weak typeof(self) weakSelf = self;
-    [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
-            localizedReason:@"验证面容 ID 以登录应用"
-                      reply:^(BOOL success, NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            CGate *strongSelf = weakSelf;
-            if (!strongSelf) return;
-            strongSelf->_faceContext = nil;
-            if (success) {
-                strongSelf->_card = [card copy];
-                [strongSelf hide];
-                [strongSelf scheduleRevalidate];
-                [strongSelf afterAuthorized];
-            } else {
-                [strongSelf failFaceVerificationWithMessage:
-                    [strongSelf faceMessageForError:error]];
-            }
-        });
     }];
 }
 

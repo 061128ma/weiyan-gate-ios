@@ -78,7 +78,6 @@ def patch_info_plist(path: Path) -> None:
         raise ValueError("unexpected current bundle display/name")
     info["CFBundleDisplayName"] = NEW_BRAND
     info["CFBundleName"] = NEW_BRAND
-    info["NSFaceIDUsageDescription"] = "使用面容 ID 验证身份并登录应用"
     path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY, sort_keys=False))
 
 
