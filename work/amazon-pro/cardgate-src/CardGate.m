@@ -979,34 +979,37 @@ static NSString *CodeName(NSInteger code) {
 
 - (void)loginCard:(NSString *)card attempt:(int)attempt done:(void (^)(BOOL, NSString *))done {
     WYLoginOnce(card, gTimeOffset, ^(BOOL netok, NSInteger code, NSString *msg, double expire, long long serverTime) {
-        if (!netok && (code == -2 || code == -3) && attempt < 1) {
-            [self loginCard:card attempt:attempt + 1 done:done];
-            return;
-        }
-        if (!netok) { done(NO, msg.length ? msg : @"网络错误"); return; }
+        // NSURLSession 完成回调位于后台队列；所有 CardGate 状态与 UIKit 更新必须回主线程。
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!netok && (code == -2 || code == -3) && attempt < 1) {
+                [self loginCard:card attempt:attempt + 1 done:done];
+                return;
+            }
+            if (!netok) { done(NO, msg.length ? msg : @"网络错误"); return; }
 
-        if (code == 105 && attempt < 1) {
-            long long local = (long long)[[NSDate date] timeIntervalSince1970];
-            gTimeOffset = (serverTime > 0) ? (serverTime - local) : 60;
-            [self loginCard:card attempt:attempt + 1 done:done];
-            return;
-        }
+            if (code == 105 && attempt < 1) {
+                long long local = (long long)[[NSDate date] timeIntervalSince1970];
+                gTimeOffset = (serverTime > 0) ? (serverTime - local) : 60;
+                [self loginCard:card attempt:attempt + 1 done:done];
+                return;
+            }
 
-        if (code != atol(gOkCode)) {
-            NSString *name = CodeName(code);
-            done(NO, msg.length ? msg
-                 : (name ?: [NSString stringWithFormat:@"登录失败(%ld)", (long)code]));
-            return;
-        }
+            if (code != atol(gOkCode)) {
+                NSString *name = CodeName(code);
+                done(NO, msg.length ? msg
+                     : (name ?: [NSString stringWithFormat:@"登录失败(%ld)", (long)code]));
+                return;
+            }
 
-        double exp = expire;
-        if (exp <= 0) exp = [[NSDate date] timeIntervalSince1970] + 3600;
-        [self saveTicket:card expire:exp];
+            double exp = expire;
+            if (exp <= 0) exp = [[NSDate date] timeIntervalSince1970] + 3600;
+            [self saveTicket:card expire:exp];
 
-        NSDateFormatter *df = [NSDateFormatter new];
-        df.dateFormat = @"yyyy-MM-dd HH:mm";
-        done(YES, [NSString stringWithFormat:@"登录成功\n到期 %@",
-                   [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:exp]]]);
+            NSDateFormatter *df = [NSDateFormatter new];
+            df.dateFormat = @"yyyy-MM-dd HH:mm";
+            done(YES, [NSString stringWithFormat:@"登录成功\n到期 %@",
+                       [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:exp]]]);
+        });
     });
 }
 
